@@ -1,9 +1,11 @@
 [org/gnome/shell]
 enabled-extensions=['dash-to-dock@micxgx.gmail.com', 'hidetopbar@mathieu.bidon.ca', 'tiling-assistant@leleat-on-github']
-favorite-apps=['com.mitchellh.ghostty.desktop', 'org.mozilla.firefox.desktop', 'codium.desktop']
+favorite-apps=['com.mitchellh.ghostty.desktop', 'org.mozilla.firefox.desktop', 'dev.zed.Zed.desktop']
 
 [org/gnome/shell/extensions/dash-to-dock]
 dock-fixed=false
+autohide=true
+intellihide=false
 dash-max-icon-size=32
 multi-monitor=true
 show-favorites=true

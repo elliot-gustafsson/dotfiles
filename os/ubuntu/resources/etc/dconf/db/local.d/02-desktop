@@ -1,3 +1,6 @@
+[org/gnome/system/locale]
+region='sv_SE.UTF-8'
+
 [org/gnome/system/location]
 enabled=true
 
@@ -5,6 +8,7 @@ enabled=true
 automatic-timezone=true
 
 [org/gnome/desktop/interface]
+clock-format='24h'
 clock-show-weekday=true
 clock-show-date=true
 clock-show-seconds=true
@@ -12,8 +16,17 @@ clock-show-seconds=true
 [org/gnome/desktop/calendar]
 show-weekdate=true
 
+[org/gnome/calendar]
+show-weekdate=true
+
 [org/gnome/desktop/session]
 idle-delay=uint32 60
+
+[org/gnome/desktop/wm/preferences]
+num-workspaces=1
+
+[org/gnome/mutter]
+dynamic-workspaces=false
 
 [org/gnome/desktop/screensaver]
 lock-enabled=false

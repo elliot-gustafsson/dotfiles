@@ -30,6 +30,7 @@ RUN mkdir -p /tmp/ghostty /tmp/zig-cache /tmp/zig-global-cache && \
 FROM base AS init
 
 ADD resources /resources
+COPY --from=repo pictures/ /resources/usr/share/backgrounds/
 COPY --from=home . /skel/
 COPY --from=repo . /skel/.dotfiles/
 
@@ -113,6 +114,7 @@ RUN dnf install -y \
     p7zip \
     p7zip-plugins \
     zstd \
+    glibc-langpack-sv \
     && dnf clean all
 
 RUN flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -126,12 +128,14 @@ RUN GNOME_VER=$(gnome-shell --version | awk '{print $3}' | cut -d. -f1) && \
     curl -sL "https://extensions.gnome.org/download-extension/${UUID_HTB}.shell-extension.zip?version_tag=${PK_HTB}" -o /tmp/htb.zip && \
     mkdir -p /usr/share/gnome-shell/extensions/${UUID_HTB} && \
     unzip -q /tmp/htb.zip -d /usr/share/gnome-shell/extensions/${UUID_HTB}/ && \
+    glib-compile-schemas /usr/share/gnome-shell/extensions/${UUID_HTB}/schemas/ 2>/dev/null || true && \
     cp /usr/share/gnome-shell/extensions/${UUID_HTB}/schemas/*.gschema.xml /usr/share/glib-2.0/schemas/ 2>/dev/null || true && \
     UUID_TA="tiling-assistant@leleat-on-github" && \
     PK_TA=$(curl -s "https://extensions.gnome.org/extension-info/?uuid=${UUID_TA}" | jq -r ".shell_version_map[\"${GNOME_VER}\"].pk") && \
     curl -sL "https://extensions.gnome.org/download-extension/${UUID_TA}.shell-extension.zip?version_tag=${PK_TA}" -o /tmp/ta.zip && \
     mkdir -p /usr/share/gnome-shell/extensions/${UUID_TA} && \
     unzip -q /tmp/ta.zip -d /usr/share/gnome-shell/extensions/${UUID_TA}/ && \
+    glib-compile-schemas /usr/share/gnome-shell/extensions/${UUID_TA}/schemas/ 2>/dev/null || true && \
     cp /usr/share/gnome-shell/extensions/${UUID_TA}/schemas/*.gschema.xml /usr/share/glib-2.0/schemas/ 2>/dev/null || true && \
     chmod -R 755 /usr/share/gnome-shell/extensions/ && \
     rm -f /tmp/htb.zip /tmp/ta.zip
@@ -142,6 +146,7 @@ COPY --from=ghostty-builder /usr/share/ /usr/share/
 COPY --from=init /resources/ /
 COPY --from=init /extra-fonts/ /usr/share/fonts/hack-nerd-font/
 COPY --from=init /skel/ /etc/skel/
+RUN mkdir -p /etc/skel/.local/bin /etc/skel/.local/share/applications /etc/skel/.local/share/icons/hicolor/512x512/apps
 
 RUN update-desktop-database /usr/share/applications && \
     gtk4-update-icon-cache -q -t -f /usr/share/icons/hicolor && \

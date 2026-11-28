@@ -1,28 +1,48 @@
 #!/bin/bash
-set -e
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 # --- CONFIGURATION VARIABLES ---
-HOSTNAME="arch-gnome"
-USERNAME="user"
-TIMEZONE="Europe/Stockholm"
-KEYMAP="sv-latin1"
-LOCALE="en_US.UTF-8"
+TIMEZONE="${TIMEZONE:-Europe/Stockholm}"
+KEYMAP="${KEYMAP:-sv-latin1}"
+LOCALE="${LOCALE:-en_US.UTF-8}"
+ENABLE_SSH="${ENABLE_SSH:-false}"
+AUTO_CHROOT="${AUTO_CHROOT:-false}"
+
+unset DISK CONFIRM USERNAME HOSTNAME NVID_CHOICE
 
 echo "==================================================="
-echo "   ARCH LINUX (GNOME + AURA RUST + NVIDIA CHECK)   "
+echo "   ARCH LINUX BASE INSTALLER (LIVE ISO STAGE)      "
 echo "==================================================="
 
-# 1. DISK SELECTION
+# 1. USER, HOSTNAME & DISK SELECTION (always interactive)
+read -r -p "Enter the USERNAME to create [elliot]: " USERNAME
+USERNAME="${USERNAME:-elliot}"
+if ! [[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+    echo "Error: Invalid username '$USERNAME' (use lowercase letters, digits, '_' or '-')."
+    exit 1
+fi
+
+read -r -p "Enter the HOSTNAME [elliot]: " HOSTNAME
+HOSTNAME="${HOSTNAME:-elliot}"
+if ! [[ "$HOSTNAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$ ]]; then
+    echo "Error: Invalid hostname '$HOSTNAME'."
+    exit 1
+fi
+
+echo ""
 lsblk
 echo ""
-read -p "Enter the TARGET DISK (e.g., /dev/nvme0n1 or /dev/sda): " DISK
+read -r -p "Enter the TARGET DISK (e.g., /dev/nvme0n1, /dev/sda, or /dev/vda): " DISK
 
 if [ -z "$DISK" ]; then echo "Error: No disk specified."; exit 1; fi
 
 echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
 echo "WARNING: ALL DATA ON $DISK WILL BE DESTROYED."
 echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
-read -p "Are you absolutely sure? (Type 'YES' to proceed): " CONFIRM
+read -r -p "Are you absolutely sure? (Type 'YES' to proceed): " CONFIRM
 if [ "$CONFIRM" != "YES" ]; then echo "Aborting."; exit 1; fi
 
 # 2. PARTITIONING
@@ -34,9 +54,10 @@ sgdisk -a 2048 -o "$DISK"
 # Part 2: Root (Remaining)
 sgdisk -n 1::+512M -t 1:ef00 -c 1:"EFI System" "$DISK"
 sgdisk -n 2::-0    -t 2:8300 -c 2:"Arch Linux" "$DISK"
+partprobe "$DISK" 2>/dev/null || true
+udevadm settle 2>/dev/null || sleep 1
 
-# Handle naming variation
-if [[ "$DISK" == *"nvme"* ]]; then
+if [[ "$DISK" =~ (nvme|mmcblk|loop) ]]; then
     PART1="${DISK}p1"
     PART2="${DISK}p2"
 else
@@ -54,7 +75,6 @@ mount "$PART2" /mnt
 btrfs subvolume create /mnt/@
 btrfs subvolume create /mnt/@home
 btrfs subvolume create /mnt/@snapshots
-btrfs subvolume create /mnt/@snapshots_home
 btrfs subvolume create /mnt/@log
 btrfs subvolume create /mnt/@cache
 umount /mnt
@@ -62,44 +82,41 @@ umount /mnt
 # 4. MOUNTING
 echo "--> Mounting subvolumes..."
 MOUNT_OPT="compress=zstd:1,noatime"
-mount -o $MOUNT_OPT,subvol=@ "$PART2" /mnt
+mount -o "$MOUNT_OPT,subvol=@" "$PART2" /mnt
 mkdir -p /mnt/{home,boot,var/log,var/cache,.snapshots}
-mkdir -p /mnt/home/.snapshots
 
-mount -o $MOUNT_OPT,subvol=@home "$PART2" /mnt/home
-mount -o $MOUNT_OPT,subvol=@log "$PART2" /mnt/var/log
-mount -o $MOUNT_OPT,subvol=@cache "$PART2" /mnt/var/cache
-mount -o $MOUNT_OPT,subvol=@snapshots "$PART2" /mnt/.snapshots
-mount -o $MOUNT_OPT,subvol=@snapshots_home "$PART2" /mnt/home/.snapshots
+mount -o "$MOUNT_OPT,subvol=@home" "$PART2" /mnt/home
+mount -o "$MOUNT_OPT,subvol=@log" "$PART2" /mnt/var/log
+mount -o "$MOUNT_OPT,subvol=@cache" "$PART2" /mnt/var/cache
+mount -o "$MOUNT_OPT,subvol=@snapshots" "$PART2" /mnt/.snapshots
 mount "$PART1" /mnt/boot
 
-# 5. NVIDIA CHECK & BASE INSTALL
+# 5. NVIDIA PROMPT & BASE INSTALL
 echo "--> Preparing for System Installation..."
 
-# --- NVIDIA DETECTION & CONFIG ---
 NVIDIA_PACKAGES=""
 SETUP_NVIDIA_GRUB="false"
 
-if lspci | grep -i "nvidia" > /dev/null; then
-    echo ""
+echo ""
+if lspci | grep -qi "nvidia"; then
     echo "---------------------------------------------------"
     echo "  [!] NVIDIA GPU DETECTED"
     echo "---------------------------------------------------"
-    read -p "Do you want to install proprietary NVIDIA drivers? (y/N): " NVID_CHOICE
-    if [[ "$NVID_CHOICE" =~ ^[Yy]$ ]]; then
-        echo "--> NVIDIA drivers will be installed."
-        NVIDIA_PACKAGES="nvidia nvidia-utils nvidia-settings"
-        SETUP_NVIDIA_GRUB="true"
-    else
-        echo "--> Using open-source (Nouveau) drivers."
-    fi
 else
-    echo "--> No NVIDIA GPU detected (or logic skipped)."
+    echo "--> No NVIDIA GPU detected via lspci."
+fi
+
+read -r -p "Install NVIDIA open drivers (nvidia-open)? [y/N]: " NVID_CHOICE
+if [[ "${NVID_CHOICE:-n}" =~ ^[Yy]$ ]]; then
+    echo "--> Open-kernel NVIDIA drivers (nvidia-open) will be installed."
+    NVIDIA_PACKAGES="nvidia-open nvidia-utils nvidia-settings"
+    SETUP_NVIDIA_GRUB="true"
+else
+    echo "--> Skipping NVIDIA drivers."
 fi
 echo ""
 
-echo "--> Installing System Packages..."
-# Added 'rust' here so we can compile Aura later
+echo "--> Installing Minimal Base System Packages..."
 pacstrap /mnt \
     base \
     linux \
@@ -107,171 +124,82 @@ pacstrap /mnt \
     btrfs-progs \
     grub \
     efibootmgr \
+    sbctl \
     networkmanager \
+    openssh \
     sudo \
-    man-db \
-    man-pages \
-    texinfo \
-    gnome \
+    gnome-shell \
+    mutter \
     gdm \
-    vim \
-    git \
-    base-devel \
-    gnome-terminal \
+    gnome-control-center \
+    gnome-keyring \
+    gvfs \
+    nautilus \
+    xdg-desktop-portal-gnome \
+    xdg-user-dirs \
+    dconf \
+    desktop-file-utils \
+    gtk-update-icon-cache \
     pipewire \
     pipewire-pulse \
     pipewire-alsa \
     pipewire-jack \
     wireplumber \
+    ghostty \
+    vim \
+    git \
+    base-devel \
+    curl \
+    jq \
+    unzip \
     snapper \
     snap-pac \
-    firefox \
-    bind \
-    whois \
-    ghostty \
-    git \
-    nvim \
-    fzf \
-    ttf-hack-nerd \
-    k9s \
-    jq \
-    nmap \
-    bash-completion \
-    extension-manager \
-    nvtop \
-    less \
-    podman \
-    podman-docker \
-    ripgrep \
+    grub-btrfs \
+    inotify-tools \
     $NVIDIA_PACKAGES
 
 # Generate Fstab
 genfstab -U /mnt >> /mnt/etc/fstab
 
-# Pass the NVIDIA choice to the chroot
-if [ "$SETUP_NVIDIA_GRUB" = "true" ]; then
-    touch /mnt/root/.install_nvidia_config
-fi
+# Copy dotfiles into /mnt (excluding VM build outputs, keeping .git if cloned)
+mkdir -p /mnt/root/dotfiles
+tar -C "$REPO_ROOT" \
+    --exclude='build-output' \
+    --exclude='.osbuild-store' \
+    -cf - . | tar -C /mnt/root/dotfiles -xf -
 
-# 6. SYSTEM CONFIGURATION (CHROOT)
-echo "--> Configuring System inside Chroot..."
-
-cat <<EOF > /mnt/root/setup_internal.sh
-#!/bin/bash
-set -e
-
-# Time & Lang
-ln -sf /usr/share/zoneinfo/$TIMEZONE /etc/localtime
-hwclock --systohc
-sed -i 's/#$LOCALE/$LOCALE/' /etc/locale.gen
-locale-gen
-echo "LANG=$LOCALE" > /etc/locale.conf
-echo "KEYMAP=$KEYMAP" > /etc/vconsole.conf
-echo "$HOSTNAME" > /etc/hostname
-
-# Network
-systemctl enable NetworkManager
-systemctl enable gdm
-
-# Root Password
-echo "--> Set ROOT password:"
-passwd
-
-# User Setup
-echo "--> Creating user: $USERNAME"
-useradd -m -G wheel -s /bin/bash "$USERNAME"
-echo "--> Set USER password for $USERNAME:"
-passwd "$USERNAME"
-
-# Sudo (Passwordless for Wheel temporarily)
-echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/wheel
-
-# GRUB Setup
-echo "--> Installing GRUB..."
-grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=GRUB
-
-# --- NVIDIA GRUB CONFIG ---
-if [ -f /root/.install_nvidia_config ]; then
-    echo "--> Configuring GRUB for NVIDIA (DRM Modeset)..."
-    sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT="/GRUB_CMDLINE_LINUX_DEFAULT="nvidia_drm.modeset=1 /' /etc/default/grub
-    rm /root/.install_nvidia_config
-fi
-
-# --- SNAPPER CONFIGURATION ---
-echo "--> Configuring Snapper..."
-
-# 1. Root Config
-umount /.snapshots
-rm -r /.snapshots
-snapper -c root create-config /
-btrfs subvolume delete /.snapshots
-mkdir /.snapshots
-mount -a
-chmod 750 /.snapshots
-
-# 2. Home Config
-umount /home/.snapshots
-rm -r /home/.snapshots
-snapper -c home create-config /home
-btrfs subvolume delete /home/.snapshots
-mkdir /home/.snapshots
-mount -a
-chmod 750 /home/.snapshots
-chown :$USERNAME /home/.snapshots
-
-# 3. Tuning Retention
-sed -i 's/TIMELINE_LIMIT_HOURLY="10"/TIMELINE_LIMIT_HOURLY="5"/' /etc/snapper/configs/root
-sed -i 's/TIMELINE_LIMIT_DAILY="10"/TIMELINE_LIMIT_DAILY="7"/' /etc/snapper/configs/root
-sed -i 's/TIMELINE_LIMIT_WEEKLY="0"/TIMELINE_LIMIT_WEEKLY="0"/' /etc/snapper/configs/root
-sed -i 's/TIMELINE_LIMIT_MONTHLY="10"/TIMELINE_LIMIT_MONTHLY="0"/' /etc/snapper/configs/root
-sed -i 's/TIMELINE_LIMIT_YEARLY="10"/TIMELINE_LIMIT_YEARLY="0"/' /etc/snapper/configs/root
-
-cp /etc/snapper/configs/root /etc/snapper/configs/home
-sed -i "s/ALLOW_USERS=\"\"/ALLOW_USERS=\"$USERNAME\"/" /etc/snapper/configs/home
-
-# --- AUR (AURA SOURCE) INSTALLATION ---
-echo "--> Compiling Aura and Installing Tools..."
-# Note: This will download crates and compile. It may take a moment.
-
-cd /home/$USERNAME
-sudo -u $USERNAME git clone https://aur.archlinux.org/aura.git
-cd aura
-makepkg -sf
-find "*.pkg.tar.zst" | grep -v debug | xargs sudo pacman -U --noconfirm
-cd ..
-rm -rf aura
-
-# Install Tools using Aura
-sudo -u $USERNAME aura -A --noconfirm snapper-rollback vscodium-bin
-
-# Configure snapper-rollback
-cat <<CONF > /etc/snapper-rollback.conf
-[root]
-subvol_main = @
-subvol_snapshots = @snapshots
-CONF
-
-# Enable Services
-systemctl enable grub-btrfsd
-systemctl enable snapper-timeline.timer
-systemctl enable snapper-boot.timer
-
-# Final GRUB Config
-grub-mkconfig -o /boot/grub/grub.cfg
-
-# Revert sudoers
-echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/wheel
-
+# Save choices for setup-chroot.sh
+cat <<EOF > /mnt/root/.install_config
+HOSTNAME=$(printf '%q' "$HOSTNAME")
+USERNAME=$(printf '%q' "$USERNAME")
+TIMEZONE=$(printf '%q' "$TIMEZONE")
+KEYMAP=$(printf '%q' "$KEYMAP")
+LOCALE=$(printf '%q' "$LOCALE")
+SETUP_NVIDIA_GRUB=$(printf '%q' "$SETUP_NVIDIA_GRUB")
+ENABLE_SSH=$(printf '%q' "$ENABLE_SSH")
+ROOT_PASSWORD=$(printf '%q' "${ROOT_PASSWORD:-}")
+USER_PASSWORD=$(printf '%q' "${USER_PASSWORD:-}")
 EOF
+chmod 600 /mnt/root/.install_config
 
-# Execute the chroot script
-chmod +x /mnt/root/setup_internal.sh
-arch-chroot /mnt /root/setup_internal.sh
-
-# Cleanup
-rm /mnt/root/setup_internal.sh
-
-echo "==================================================="
-echo "   INSTALLATION COMPLETE!"
-echo "   Type 'reboot' to restart into Gnome."
-echo "==================================================="
+if [ "$AUTO_CHROOT" = "true" ]; then
+    echo "--> Entering chroot to run setup-chroot.sh..."
+    arch-chroot /mnt /root/dotfiles/os/arch/setup-chroot.sh
+    rm -rf /mnt/root/dotfiles
+    echo "==================================================="
+    echo "   INSTALLATION COMPLETE!"
+    echo "   Run 'umount -R /mnt && reboot' to start GNOME."
+    echo "==================================================="
+else
+    echo "==================================================="
+    echo "   BASE INSTALLATION COMPLETE!"
+    echo ""
+    echo "   Next steps:"
+    echo "     1. Enter chroot and run the rest of the setup:"
+    echo "        arch-chroot /mnt"
+    echo "        /root/dotfiles/os/arch/setup-chroot.sh"
+    echo "        exit"
+    echo "     2. Unmount and reboot:"
+    echo "        umount -R /mnt && reboot"
+    echo "==================================================="
+fi

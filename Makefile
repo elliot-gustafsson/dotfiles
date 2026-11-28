@@ -234,7 +234,9 @@ install-zed:
 	tar -C $(HOME)/.local -xzf /tmp/zed.tar.gz
 	ln -sf $(HOME)/.local/zed.app/bin/zed $(HOME)/.local/bin/zed
 	ln -sf $(HOME)/.local/zed.app/share/icons/hicolor/512x512/apps/zed.png $(HOME)/.local/share/icons/hicolor/512x512/apps/zed.png
-	cp $(HOME)/.local/zed.app/share/applications/dev.zed.Zed.desktop $(HOME)/.local/share/applications/
+	sed -e 's|^Exec=[^ ]*|Exec=$(HOME)/.local/bin/zed|' \
+	    -e 's|^TryExec=.*|TryExec=$(HOME)/.local/bin/zed|' \
+	    $(HOME)/.local/zed.app/share/applications/dev.zed.Zed.desktop > $(HOME)/.local/share/applications/dev.zed.Zed.desktop
 	update-desktop-database $(HOME)/.local/share/applications 2>/dev/null || true
 	gtk4-update-icon-cache -f -t -q $(HOME)/.local/share/icons/hicolor 2>/dev/null || true
 	rm -f /tmp/zed.tar.gz

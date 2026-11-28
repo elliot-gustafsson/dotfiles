@@ -1,0 +1,20 @@
+FROM docker.io/archlinux:latest
+
+RUN pacman -Syu --noconfirm && \
+    pacman -S --noconfirm \
+        qemu-desktop \
+        edk2-ovmf \
+        libisoburn \
+        procps-ng \
+        nmap \
+        openssh \
+        curl && \
+    pacman -Scc --noconfirm
+
+RUN mkdir -p /usr/share/ovmf && \
+    CODE_STD="$(find /usr/share/edk2 /usr/share/edk2-ovmf \( -name 'OVMF_CODE.4m.fd' -o -name 'OVMF_CODE.fd' \) 2>/dev/null | head -n1)" && \
+    VARS_TMPL="$(find /usr/share/edk2 /usr/share/edk2-ovmf \( -name 'OVMF_VARS.4m.fd' -o -name 'OVMF_VARS.fd' \) 2>/dev/null | head -n1)" && \
+    ln -sf "$CODE_STD" /usr/share/ovmf/OVMF_CODE.fd && \
+    ln -sf "$VARS_TMPL" /usr/share/ovmf/OVMF_VARS.fd
+
+WORKDIR /data

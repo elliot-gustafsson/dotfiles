@@ -132,6 +132,7 @@ configure-desktop:
 		echo "system-db:local" | sudo tee -a /etc/dconf/profile/user > /dev/null; \
 	fi
 	sudo install -m 0644 resources/etc/dconf/db/local.d/00-extensions /etc/dconf/db/local.d/00-extensions
+	sudo install -m 0644 resources/etc/dconf/db/local.d/01-terminal /etc/dconf/db/local.d/01-terminal
 	sudo install -m 0644 resources/etc/dconf/db/local.d/02-desktop /etc/dconf/db/local.d/02-desktop
 	sudo touch /etc/dconf/db/local.d
 	sudo dconf update
