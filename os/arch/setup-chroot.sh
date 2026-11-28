@@ -68,14 +68,27 @@ EOF
 echo "KEYMAP=${KEYMAP}" > /etc/vconsole.conf
 echo "${HOSTNAME}" > /etc/hostname
 
-# 2. Services
-echo "--> Enabling services..."
+# 2. Services & zram swap
+echo "--> Enabling services & configuring zram swap..."
 systemctl enable NetworkManager
 systemctl enable systemd-timesyncd
 systemctl enable gdm
 if [ "$ENABLE_SSH" = "true" ]; then
     systemctl enable sshd
 fi
+
+cat <<'EOF' > /etc/systemd/zram-generator.conf
+[zram0]
+zram-size = min(ram / 2, 8192)
+compression-algorithm = zstd
+EOF
+
+cat <<'EOF' > /etc/sysctl.d/99-vm-zram-parameters.conf
+vm.swappiness = 180
+vm.watermark_boost_factor = 0
+vm.watermark_scale_factor = 125
+vm.page-cluster = 0
+EOF
 
 # 3. Root & User Passwords
 if [ -n "${ROOT_PASSWORD:-}" ]; then
@@ -115,6 +128,11 @@ grub-install \
     --removable \
     --modules="tpm" \
     --disable-shim-lock
+
+# Disable kernel zswap so it doesn't intercept pages in front of zram
+if ! grep -q "zswap.enabled=0" /etc/default/grub; then
+    sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT="/GRUB_CMDLINE_LINUX_DEFAULT="zswap.enabled=0 /' /etc/default/grub
+fi
 
 if [ "$SETUP_NVIDIA_GRUB" = "true" ]; then
     if ! grep -q "nvidia_drm.modeset=1" /etc/default/grub; then

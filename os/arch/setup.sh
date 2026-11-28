@@ -122,6 +122,7 @@ pacstrap /mnt \
     linux \
     linux-firmware \
     btrfs-progs \
+    zram-generator \
     grub \
     efibootmgr \
     sbctl \
