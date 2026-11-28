@@ -109,6 +109,13 @@ grub-install \
     --modules="tpm" \
     --disable-shim-lock
 
+grub-install \
+    --target=x86_64-efi \
+    --efi-directory=/boot \
+    --removable \
+    --modules="tpm" \
+    --disable-shim-lock
+
 if [ "$SETUP_NVIDIA_GRUB" = "true" ]; then
     if ! grep -q "nvidia_drm.modeset=1" /etc/default/grub; then
         echo "--> Configuring GRUB for NVIDIA (DRM Modeset + fbdev)..."

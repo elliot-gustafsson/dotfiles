@@ -10,7 +10,7 @@ DISK_FILE := $(BUILD_DIR)/disk.qcow2
 OVMF_VARS_FILE := $(BUILD_DIR)/OVMF_VARS.fd
 REPO_ROOT := $(abspath $(CURDIR)/../..)
 
-.PHONY: build-runner fetch-iso init-disk localrun-iso localrun localrun-view reset-disk install-things configure-gnome setup-secure-boot
+.PHONY: build-runner fetch-iso init-disk localrun-iso localrun localrun-view reset-disk install-things install-steam install-discord configure-gnome setup-secure-boot
 
 install-things:
 	sudo pacman -Syu --needed --noconfirm \
@@ -65,6 +65,23 @@ install-things:
 		ghostty
 	fc-cache -fv
 	flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+install-steam:
+	sudo pacman -S --needed --noconfirm flatpak
+	flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	flatpak install -y flathub com.valvesoftware.Steam
+
+install-discord:
+	sudo pacman -S --needed --noconfirm flatpak jq
+	flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	flatpak install -y flathub com.discordapp.Discord
+	mkdir -p $(HOME)/.var/app/com.discordapp.Discord/config/discord
+	@CFG="$(HOME)/.var/app/com.discordapp.Discord/config/discord/settings.json"; \
+	if [ -f "$$CFG" ]; then \
+		jq '. + {"SKIP_HOST_UPDATE": true}' "$$CFG" > "$$CFG.tmp" && mv "$$CFG.tmp" "$$CFG"; \
+	else \
+		printf '{\n  "SKIP_HOST_UPDATE": true\n}\n' > "$$CFG"; \
+	fi
 
 configure-gnome:
 	sudo TARGET_USER="$(USER)" bash ./configure-gnome.sh

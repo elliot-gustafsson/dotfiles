@@ -21,6 +21,7 @@ Automated Arch Linux + Btrfs (Snapper) + GRUB + GNOME installation scripts and l
 
 2. **Get the repository** (clone or mount from USB):
    ```bash
+   pacman -Sy --noconfirm git
    git clone https://github.com/elliot-gustafsson/dotfiles.git /root/dotfiles
    ```
 
@@ -62,12 +63,18 @@ Automated Arch Linux + Btrfs (Snapper) + GRUB + GNOME installation scripts and l
    ```
 
 8. **Optional — Secure Boot:**
-   1. Reboot into BIOS → **Boot → Secure Boot → Key Management**: switch from `Default` to `Custom` and clear Secure Boot keys (enables Setup Mode).
-   2. Boot back into Arch and run:
+   1. Check the current Secure Boot state in Arch:
+      ```bash
+      sudo sbctl status
+      ```
+      - Look for **`Setup Mode: Enabled`**.
+      - *(Note: `Installed: ✗ sbctl is not installed` before running the script simply means `sbctl` keys haven't been created yet via `sbctl create-keys`, not that the `sbctl` package is missing.)*
+   2. If **`Setup Mode: Disabled`** (e.g. `builtin-PK` / vendor keys are still loaded), reboot into BIOS → **Boot → Secure Boot**: switch Secure Boot Mode from `Standard`/`Default` to **`Custom`**, then open **Key Management → Clear Secure Boot Keys**. Boot back into Arch and confirm `sudo sbctl status` now shows **`Setup Mode: Enabled`**.
+   3. Run:
       ```bash
       make -C ~/.dotfiles/os/arch setup-secure-boot
       ```
-   3. Reboot into BIOS, enable Secure Boot (`Windows UEFI Mode`), boot Arch, and verify with `sbctl status`.
+   4. Reboot into BIOS, set **OS Type** to **`Windows UEFI mode`** (to enable Secure Boot), boot Arch, and verify `sudo sbctl status` shows **`Installed: ✓`**, **`Setup Mode: ✓ Disabled`**, and **`Secure Boot: ✓ Enabled`**.
 
 ---
 

@@ -98,12 +98,12 @@ NVIDIA_PACKAGES=""
 SETUP_NVIDIA_GRUB="false"
 
 echo ""
-if lspci | grep -qi "nvidia"; then
+if grep -qi '^0x10de$' /sys/bus/pci/devices/*/vendor 2>/dev/null || (command -v lspci &>/dev/null && lspci | grep -qi "nvidia"); then
     echo "---------------------------------------------------"
     echo "  [!] NVIDIA GPU DETECTED"
     echo "---------------------------------------------------"
 else
-    echo "--> No NVIDIA GPU detected via lspci."
+    echo "--> No NVIDIA GPU detected."
 fi
 
 read -r -p "Install NVIDIA open drivers (nvidia-open)? [y/N]: " NVID_CHOICE

@@ -12,6 +12,8 @@ set -euo pipefail
 #   sudo MICROSOFT_KEYS=false ./setup-secure-boot.sh   # skip Microsoft keys if not dual-booting Windows
 #
 # Notes:
+#   - `sbctl status` reporting "Installed: ✗ sbctl is not installed" just means `sbctl create-keys`
+#     hasn't created keys yet (not that the `sbctl` package is missing).
 #   - `sbctl enroll-keys -m` includes Microsoft vendor keys (needed for Windows dual-boot / Option ROMs).
 #   - `--modules="tpm" --disable-shim-lock` disables shim and tells GRUB to use TPM to verify boot files.
 #   - After running, enable Secure Boot in BIOS ("Windows UEFI Mode"), reboot, and verify `sbctl status`
@@ -74,6 +76,13 @@ grub-install \
   --target=x86_64-efi \
   --efi-directory="$EFI_DIR" \
   --bootloader-id="$BOOTLOADER_ID" \
+  --modules="tpm" \
+  --disable-shim-lock
+
+grub-install \
+  --target=x86_64-efi \
+  --efi-directory="$EFI_DIR" \
+  --removable \
   --modules="tpm" \
   --disable-shim-lock
 
