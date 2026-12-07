@@ -42,6 +42,24 @@ LOCALE="${LOCALE:-en_US.UTF-8}"
 REGION_LOCALE="${REGION_LOCALE:-sv_SE.UTF-8}"
 SETUP_NVIDIA_GRUB="${SETUP_NVIDIA_GRUB:-false}"
 ENABLE_SSH="${ENABLE_SSH:-false}"
+ENCRYPT="${ENCRYPT:-false}"
+LUKS_UUID="${LUKS_UUID:-}"
+LUKS_MAPPER="${LUKS_MAPPER:-cryptroot}"
+
+# Fallback for manual runs without .install_config: detect a LUKS-backed root.
+if [ "$ENCRYPT" != "true" ]; then
+    ROOT_SRC="$(findmnt -n -o SOURCE / | sed 's/\[.*\]$//')"
+    if [ -n "$ROOT_SRC" ] && [ "$(lsblk -n -d -o TYPE "$ROOT_SRC" 2>/dev/null)" = "crypt" ]; then
+        ENCRYPT="true"
+        LUKS_MAPPER="$(basename "$ROOT_SRC")"
+        LUKS_UUID="$(lsblk -n -s -o UUID,FSTYPE "$ROOT_SRC" | awk '$2 == "crypto_LUKS" {print $1; exit}')"
+    fi
+fi
+
+if [ "$ENCRYPT" = "true" ] && [ -z "$LUKS_UUID" ]; then
+    echo "Error: ENCRYPT=true but the LUKS UUID could not be determined."
+    exit 1
+fi
 
 echo "==================================================="
 echo "   ARCH LINUX SYSTEM SETUP (CHROOT STAGE)          "
@@ -140,6 +158,36 @@ if [ "$SETUP_NVIDIA_GRUB" = "true" ]; then
         sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT="/GRUB_CMDLINE_LINUX_DEFAULT="nvidia_drm.modeset=1 nvidia_drm.fbdev=1 /' /etc/default/grub
     fi
     systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service
+fi
+
+# 4b. LUKS: unlock root in the initramfs
+#
+# /boot is the (unencrypted) ESP, so GRUB never touches the LUKS volume and
+# GRUB_ENABLE_CRYPTODISK is not needed; the initramfs prompts for the passphrase.
+# Both files below are declarative and idempotent; no kernel cmdline changes are needed
+# (grub-mkconfig already adds root=UUID=<btrfs uuid>, which appears once unlocked).
+if [ "$ENCRYPT" = "true" ]; then
+    echo "--> Configuring initramfs to unlock the LUKS root..."
+
+    # Drop-in that overrides HOOKS from /etc/mkinitcpio.conf (which stays untouched, so
+    # package updates never need a .pacnew merge). Arch's default systemd HOOKS, plus:
+    #   - keyboard moved before autodetect: include *all* keyboard drivers, so a USB/dock
+    #     keyboard that wasn't plugged in when the image was built still works at the prompt
+    #   - sd-encrypt after block: unlock LUKS (sd-vconsole before it applies the keymap)
+    mkdir -p /etc/mkinitcpio.conf.d
+    cat <<'CONF' > /etc/mkinitcpio.conf.d/10-luks.conf
+HOOKS=(base systemd keyboard autodetect microcode modconf kms sd-vconsole block sd-encrypt filesystems fsck)
+CONF
+
+    # x-initrd.attach: sd-encrypt copies this entry into the initramfs' /etc/crypttab, so it
+    # is unlocked in early boot. Password "none" = prompt. TRIM/perf flags live in the LUKS2 header.
+    cat <<CRYPTTAB > /etc/crypttab
+# <name> <device> <password> <options>
+${LUKS_MAPPER} UUID=${LUKS_UUID} none x-initrd.attach
+CRYPTTAB
+
+    # Regenerate now that the hooks, crypttab and /etc/vconsole.conf (prompt keymap) exist.
+    mkinitcpio -P
 fi
 
 # 5. AUR (snapper-rollback)

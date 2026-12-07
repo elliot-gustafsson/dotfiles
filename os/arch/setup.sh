@@ -10,8 +10,10 @@ KEYMAP="${KEYMAP:-sv-latin1}"
 LOCALE="${LOCALE:-en_US.UTF-8}"
 ENABLE_SSH="${ENABLE_SSH:-false}"
 AUTO_CHROOT="${AUTO_CHROOT:-false}"
+# ENCRYPT: unset = prompt, "true"/"false" = skip prompt. LUKS_PASSWORD may be preset for unattended runs.
+LUKS_MAPPER="cryptroot"
 
-unset DISK CONFIRM USERNAME HOSTNAME NVID_CHOICE
+unset DISK CONFIRM USERNAME HOSTNAME NVID_CHOICE ENCRYPT_CHOICE LUKS_PASSWORD_CONFIRM SHORT_OK
 
 echo "==================================================="
 echo "   ARCH LINUX BASE INSTALLER (LIVE ISO STAGE)      "
@@ -45,6 +47,35 @@ echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
 read -r -p "Are you absolutely sure? (Type 'YES' to proceed): " CONFIRM
 if [ "$CONFIRM" != "YES" ]; then echo "Aborting."; exit 1; fi
 
+# 1b. ENCRYPTION PROMPT
+if [ -z "${ENCRYPT:-}" ]; then
+    read -r -p "Encrypt the root partition with LUKS2? [Y/n]: " ENCRYPT_CHOICE
+    if [[ "${ENCRYPT_CHOICE:-y}" =~ ^[Nn]$ ]]; then ENCRYPT="false"; else ENCRYPT="true"; fi
+fi
+case "$ENCRYPT" in
+    true|false) ;;
+    *) echo "Error: ENCRYPT must be 'true' or 'false' (got '$ENCRYPT')."; exit 1 ;;
+esac
+
+if [ "$ENCRYPT" = "true" ] && [ -z "${LUKS_PASSWORD:-}" ]; then
+    echo "Tip: a long passphrase (e.g. 4-6 random words) is both stronger and easier to type than a short complex one."
+    while true; do
+        read -r -s -p "Enter disk encryption passphrase: " LUKS_PASSWORD; echo
+        read -r -s -p "Confirm disk encryption passphrase: " LUKS_PASSWORD_CONFIRM; echo
+        if [ -z "$LUKS_PASSWORD" ]; then
+            echo "Passphrase must not be empty."
+        elif [ "$LUKS_PASSWORD" != "$LUKS_PASSWORD_CONFIRM" ]; then
+            echo "Passphrases do not match, try again."
+        elif [ "${#LUKS_PASSWORD}" -lt 12 ]; then
+            read -r -p "Passphrase is shorter than 12 characters. Use it anyway? [y/N]: " SHORT_OK
+            if [[ "${SHORT_OK:-n}" =~ ^[Yy]$ ]]; then break; fi
+        else
+            break
+        fi
+    done
+    unset LUKS_PASSWORD_CONFIRM SHORT_OK
+fi
+
 # 2. PARTITIONING
 echo "--> Partitioning $DISK..."
 sgdisk -Z "$DISK"
@@ -53,7 +84,11 @@ sgdisk -a 2048 -o "$DISK"
 # Part 1: EFI (512M)
 # Part 2: Root (Remaining)
 sgdisk -n 1::+512M -t 1:ef00 -c 1:"EFI System" "$DISK"
-sgdisk -n 2::-0    -t 2:8300 -c 2:"Arch Linux" "$DISK"
+if [ "$ENCRYPT" = "true" ]; then
+    sgdisk -n 2::-0 -t 2:8309 -c 2:"Arch Linux LUKS" "$DISK"
+else
+    sgdisk -n 2::-0 -t 2:8300 -c 2:"Arch Linux" "$DISK"
+fi
 partprobe "$DISK" 2>/dev/null || true
 udevadm settle 2>/dev/null || sleep 1
 
@@ -65,13 +100,41 @@ else
     PART2="${DISK}2"
 fi
 
-# 3. FORMATTING & SUBVOLUMES
+# 3. ENCRYPTION, FORMATTING & SUBVOLUMES
+ROOT_DEV="$PART2"
+LUKS_UUID=""
+if [ "$ENCRYPT" = "true" ]; then
+    echo "--> Setting up LUKS2 encryption on $PART2..."
+    printf '%s' "$LUKS_PASSWORD" | cryptsetup luksFormat \
+        --type luks2 \
+        --batch-mode \
+        --label "ArchLUKS" \
+        --key-file=- \
+        "$PART2"
+    # --persistent stores these flags in the LUKS2 header, so no crypttab / kernel cmdline
+    # options are needed:
+    #   --allow-discards: pass TRIM through (Btrfs uses discard=async on SSDs). Trade-off: an
+    #                     observer of the raw disk can see which blocks are unused.
+    #   --perf-no_*_workqueue (SSD/NVMe only): skip dm-crypt's internal queues, lower latency.
+    LUKS_OPEN_FLAGS=(--allow-discards --persistent)
+    if [ "$(cat "/sys/block/$(basename "$DISK")/queue/rotational" 2>/dev/null)" = "0" ]; then
+        LUKS_OPEN_FLAGS+=(--perf-no_read_workqueue --perf-no_write_workqueue)
+    fi
+    printf '%s' "$LUKS_PASSWORD" | cryptsetup open \
+        "${LUKS_OPEN_FLAGS[@]}" \
+        --key-file=- \
+        "$PART2" "$LUKS_MAPPER"
+    unset LUKS_PASSWORD
+    LUKS_UUID="$(cryptsetup luksUUID "$PART2")"
+    ROOT_DEV="/dev/mapper/${LUKS_MAPPER}"
+fi
+
 echo "--> Formatting partitions..."
 mkfs.vfat -F32 -n "EFI" "$PART1"
-mkfs.btrfs -L "Arch" -f "$PART2"
+mkfs.btrfs -L "Arch" -f "$ROOT_DEV"
 
 echo "--> Creating Btrfs Subvolumes (Flat Layout)..."
-mount "$PART2" /mnt
+mount "$ROOT_DEV" /mnt
 btrfs subvolume create /mnt/@
 btrfs subvolume create /mnt/@home
 btrfs subvolume create /mnt/@snapshots
@@ -82,13 +145,13 @@ umount /mnt
 # 4. MOUNTING
 echo "--> Mounting subvolumes..."
 MOUNT_OPT="compress=zstd:1,noatime"
-mount -o "$MOUNT_OPT,subvol=@" "$PART2" /mnt
+mount -o "$MOUNT_OPT,subvol=@" "$ROOT_DEV" /mnt
 mkdir -p /mnt/{home,boot,var/log,var/cache,.snapshots}
 
-mount -o "$MOUNT_OPT,subvol=@home" "$PART2" /mnt/home
-mount -o "$MOUNT_OPT,subvol=@log" "$PART2" /mnt/var/log
-mount -o "$MOUNT_OPT,subvol=@cache" "$PART2" /mnt/var/cache
-mount -o "$MOUNT_OPT,subvol=@snapshots" "$PART2" /mnt/.snapshots
+mount -o "$MOUNT_OPT,subvol=@home" "$ROOT_DEV" /mnt/home
+mount -o "$MOUNT_OPT,subvol=@log" "$ROOT_DEV" /mnt/var/log
+mount -o "$MOUNT_OPT,subvol=@cache" "$ROOT_DEV" /mnt/var/cache
+mount -o "$MOUNT_OPT,subvol=@snapshots" "$ROOT_DEV" /mnt/.snapshots
 mount "$PART1" /mnt/boot
 
 # 5. NVIDIA PROMPT & BASE INSTALL
@@ -116,12 +179,21 @@ else
 fi
 echo ""
 
+# CPU microcode (loaded early via the mkinitcpio `microcode` hook / GRUB)
+case "$(awk -F': ' '/^vendor_id/ {print $2; exit}' /proc/cpuinfo)" in
+    GenuineIntel) UCODE_PACKAGES="intel-ucode" ;;
+    AuthenticAMD) UCODE_PACKAGES="amd-ucode" ;;
+    *)            UCODE_PACKAGES="" ;;
+esac
+echo "--> CPU microcode: ${UCODE_PACKAGES:-none}"
+
 echo "--> Installing Minimal Base System Packages..."
 pacstrap /mnt \
     base \
     linux \
     linux-firmware \
     btrfs-progs \
+    cryptsetup \
     zram-generator \
     grub \
     efibootmgr \
@@ -157,6 +229,7 @@ pacstrap /mnt \
     snap-pac \
     grub-btrfs \
     inotify-tools \
+    $UCODE_PACKAGES \
     $NVIDIA_PACKAGES
 
 # Generate Fstab
@@ -178,6 +251,9 @@ KEYMAP=$(printf '%q' "$KEYMAP")
 LOCALE=$(printf '%q' "$LOCALE")
 SETUP_NVIDIA_GRUB=$(printf '%q' "$SETUP_NVIDIA_GRUB")
 ENABLE_SSH=$(printf '%q' "$ENABLE_SSH")
+ENCRYPT=$(printf '%q' "$ENCRYPT")
+LUKS_UUID=$(printf '%q' "$LUKS_UUID")
+LUKS_MAPPER=$(printf '%q' "$LUKS_MAPPER")
 ROOT_PASSWORD=$(printf '%q' "${ROOT_PASSWORD:-}")
 USER_PASSWORD=$(printf '%q' "${USER_PASSWORD:-}")
 EOF
