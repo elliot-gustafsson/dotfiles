@@ -94,7 +94,7 @@ install-kubectl:
 	wget -O $(HOME)/.local/bin/kubectl https://dl.k8s.io/release/$(KUBECTL_VERSION)/bin/linux/amd64/kubectl
 	chmod 755 $(HOME)/.local/bin/kubectl
 
-K9S_VERSION=v0.51.0
+K9S_VERSION=v0.60.0
 install-k9s:
 	rm -rf /tmp/k9s.tar.gz /tmp/k9s
 	wget -O /tmp/k9s.tar.gz https://github.com/derailed/k9s/releases/download/$(K9S_VERSION)/k9s_Linux_amd64.tar.gz
@@ -251,3 +251,13 @@ install-etcdctl:
 	mv /tmp/etcd/etcdctl $(HOME)/.local/bin/etcdctl
 	chmod 755 $(HOME)/.local/bin/etcdctl
 	rm -rf /tmp/etcd /tmp/etcd.tar.gz
+
+GH_VERSION=2.106.1
+install-gh:
+	rm -rf /tmp/gh.tar.gz /tmp/gh
+	wget -O /tmp/gh.tar.gz https://github.com/cli/cli/releases/download/v$(GH_VERSION)/gh_$(GH_VERSION)_linux_amd64.tar.gz
+	mkdir -p $(HOME)/.local/bin /tmp/gh
+	tar -C /tmp/gh --strip-components=1 -xzf /tmp/gh.tar.gz
+	mv /tmp/gh/bin/gh $(HOME)/.local/bin/gh
+	chmod 755 $(HOME)/.local/bin/gh
+	rm -rf /tmp/gh /tmp/gh.tar.gz
